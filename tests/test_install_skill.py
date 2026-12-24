@@ -7,12 +7,22 @@ from pathlib import Path
 import pytest
 
 from build123d_mcp.tools.install_skill import (
+    _AGENTS_MD_RELPATH,
+    _PACKAGE_ASSETS,
+    AGENTS_MD_MARKER,
+    ALWAYS_ON_TOKEN_LIMIT,
+    DEPRECATED,
+    OPENHANDS_TRIGGERS,
     SKILLS,
     TARGETS,
     _dest_exists,
+    _inject_triggers,
+    _load_agents_md,
     _load_raw,
     _strip_claude_markers,
     _strip_frontmatter,
+    install_agents_md,
+    install_openhands,
     install_skill,
 )
 
@@ -37,6 +47,20 @@ def _parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
         assert sep == ":", f"Malformed frontmatter line: {line!r}"
         fm[key.strip()] = value.strip()
     return fm, m.group(2)
+
+
+def _parse_list(value: str) -> list[str]:
+    """Parse a flow-style YAML list (`["a", "b"]`) back into plain strings."""
+    inner = value.strip()
+    assert inner.startswith("[") and inner.endswith("]"), f"not a flow list: {value!r}"
+    return [part.strip().strip('"') for part in inner[1:-1].split(",") if part.strip()]
+
+
+def _raw_body(text: str) -> str:
+    """Everything after the closing `---` of the leading frontmatter block."""
+    m = re.match(r"\A---[ \t]*\r?\n.*?\r?\n---[ \t]*\r?\n", text, re.DOTALL)
+    assert m is not None
+    return text[m.end() :]
 
 
 # ---------------------------------------------------------------------------
@@ -274,6 +298,217 @@ def test_install_dot_agents_force(tmp_path):
     install_skill(target="dot-agents", cwd=tmp_path, skill="modeling")
     result = install_skill(target="dot-agents", force=True, cwd=tmp_path, skill="modeling")
     assert "Installed" in result
+
+
+# ---------------------------------------------------------------------------
+# target: openhands — `triggers:` is the only difference from dot-agents
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("skill", "skill_dir", "heading"),
+    [
+        ("modeling", "b123d-modeling", "Build 3D Geometry"),
+        ("edit", "b123d-edit", "Edit Existing build123d Geometry"),
+        ("repair", "b123d-repair", "Repair Invalid Geometry"),
+        ("drawing", "b123d-drawing", "Engineering Drawing"),
+    ],
+)
+def test_install_openhands_all_skills(tmp_path, skill, skill_dir, heading):
+    result = install_skill(target="openhands", cwd=tmp_path, skill=skill)
+    dest = tmp_path / ".agents" / "skills" / skill_dir / "SKILL.md"
+    assert dest.exists()
+    content = _read(dest)
+    fm, _ = _parse_frontmatter(content)
+    assert fm["name"] == skill_dir
+    assert heading in content
+    assert "[SEND:" not in content
+    assert "Installed" in result
+
+    # The trigger list is the openhands-only addition.
+    assert set(OPENHANDS_TRIGGERS[skill]) == set(_parse_list(fm["triggers"]))
+    assert f"[{len(OPENHANDS_TRIGGERS[skill])} triggers]" in result
+
+
+def test_install_openhands_lands_where_dot_agents_does(tmp_path):
+    """Same root as dot-agents — OpenHands reads .agents/skills/, so the only
+    delta between the two targets must be the frontmatter, never the location."""
+    install_skill(target="openhands", cwd=tmp_path, skill="modeling")
+    install_skill(target="dot-agents", cwd=tmp_path, skill="edit")
+    assert (tmp_path / ".agents" / "skills" / "b123d-modeling" / "SKILL.md").exists()
+    assert not (tmp_path / ".claude").exists()
+
+
+def test_openhands_triggers_defined_for_every_skill():
+    assert set(OPENHANDS_TRIGGERS) == set(SKILLS)
+    for skill, triggers in OPENHANDS_TRIGGERS.items():
+        assert triggers, f"{skill} has no triggers"
+        assert len(set(triggers)) == len(triggers), f"{skill} has duplicate triggers"
+        assert all(len(t) >= 2 for t in triggers), f"{skill} has a 1-char trigger"
+        # They are serialised into a one-line flow list; a comma would split one.
+        assert all("," not in t and '"' not in t for t in triggers), f"{skill}: unquoted list"
+
+
+def test_openhands_triggers_avoid_known_substring_traps():
+    """Matching is case-insensitive *substring*, so short English tokens fire
+    inside unrelated prose. These are the traps we deliberately routed around."""
+    modeling = set(OPENHANDS_TRIGGERS["modeling"])
+    assert "STEP" not in modeling, 'bare "STEP" matches "next step" — use "STEP file"'
+    assert "CAD" in modeling, "kept on purpose: CAD-only collisions are acceptable here"
+    for skill in ("modeling", "edit", "repair"):
+        assert "drawing" not in OPENHANDS_TRIGGERS[skill]
+
+
+@pytest.mark.parametrize("skill", tuple(SKILLS))
+def test_inject_triggers_is_idempotent(skill):
+    once = _inject_triggers(_load_raw(skill), SKILLS[skill]["dir"], OPENHANDS_TRIGGERS[skill])
+    fm, body = _parse_frontmatter(once)
+    assert list(fm) == ["name", "description", "triggers"]
+    assert fm["name"] == SKILLS[skill]["dir"]
+    assert once.count("triggers:") == 1
+
+    source_body = _raw_body(_load_raw(skill))
+    assert body == source_body, "injecting triggers must not touch the body"
+
+    twice = _inject_triggers(once, SKILLS[skill]["dir"], OPENHANDS_TRIGGERS[skill])
+    assert twice == once
+
+
+def test_inject_triggers_replaces_foreign_list():
+    doc = '---\nname: other\ntriggers: ["stale"]\n---\n# Body\n'
+    out = _inject_triggers(doc, "b123d-modeling", ("建模", "assembly"))
+    fm, body = _parse_frontmatter(out)
+    assert fm["name"] == "b123d-modeling"
+    assert _parse_list(fm["triggers"]) == ["建模", "assembly"]
+    assert "stale" not in out
+    assert body == "# Body\n"
+
+
+def test_inject_triggers_without_frontmatter_raises():
+    with pytest.raises(ValueError, match="no YAML frontmatter"):
+        _inject_triggers("# Body\n", "b123d-modeling", ("x",))
+
+
+def test_install_openhands_no_overwrite_and_force(tmp_path):
+    install_skill(target="openhands", cwd=tmp_path, skill="modeling")
+    assert "already" in install_skill(target="openhands", cwd=tmp_path, skill="modeling").lower()
+    assert "Installed" in install_skill(
+        target="openhands", force=True, cwd=tmp_path, skill="modeling"
+    )
+
+
+def test_install_openhands_carries_deprecation_note(tmp_path):
+    result = install_skill(target="openhands", cwd=tmp_path, skill="drawing")
+    assert "DEPRECATED" in result
+    assert "draftwright" in result
+
+
+# ---------------------------------------------------------------------------
+# workspace-level provisioning: AGENTS.md + install_openhands()
+# ---------------------------------------------------------------------------
+
+
+def test_agents_md_ships_inside_the_package():
+    """AGENTS.md is package data, not a file in the repo tree — a wheel install
+    has no `examples/` directory, so anything that lived only there was lost.
+    It sits beside the skills it routes to, under build123d_mcp/skills/."""
+    content = _load_agents_md()
+    assert AGENTS_MD_MARKER in content
+    assert "build123d://quickref" in content
+    assert len(content) > 1000
+    assert _AGENTS_MD_RELPATH == f"{_PACKAGE_ASSETS}/AGENTS.md"
+    assert Path(_AGENTS_MD_RELPATH).parent.name == _PACKAGE_ASSETS
+
+
+def test_agents_md_fits_the_always_on_token_budget():
+    """OpenHands folds the workspace-root AGENTS.md into <MEMORY> verbatim, so
+    every byte of it is charged on every turn of every conversation. The skills
+    only pay on trigger; this file never stops paying. ~len//4 tokens underestimates
+    CJK, hence the margin.
+    """
+    assert len(_load_agents_md()) // 4 <= ALWAYS_ON_TOKEN_LIMIT
+
+
+def test_agents_md_names_only_live_skills():
+    content = _load_agents_md()
+    for skill in SKILLS:
+        if skill in DEPRECATED:
+            continue
+        assert SKILLS[skill]["dir"] in content
+    assert "b123d-drawing" not in content
+
+
+def test_install_agents_md_writes_and_recognises_its_own_file(tmp_path):
+    result = install_agents_md(cwd=tmp_path)
+    dest = tmp_path / "AGENTS.md"
+    assert dest.exists()
+    assert AGENTS_MD_MARKER in _read(dest)
+    assert "Installed" in result
+    assert "Already installed" in install_agents_md(cwd=tmp_path)
+    assert "Installed" in install_agents_md(cwd=tmp_path, force=True)
+
+
+def test_install_agents_md_refuses_to_clobber_foreign_file(tmp_path):
+    dest = tmp_path / "AGENTS.md"
+    dest.write_text("# The workspace's own instructions\n", encoding="utf-8")
+    result = install_agents_md(cwd=tmp_path)
+    assert "Refused" in result
+    assert "force=True" in result
+    assert _read(dest) == "# The workspace's own instructions\n"
+
+
+def test_install_agents_md_force_replaces_foreign_file(tmp_path):
+    dest = tmp_path / "AGENTS.md"
+    dest.write_text("# mine\n", encoding="utf-8")
+    install_agents_md(cwd=tmp_path, force=True)
+    assert AGENTS_MD_MARKER in _read(dest)
+
+
+def test_install_openhands_provisions_whole_workspace(tmp_path):
+    result = install_openhands(cwd=tmp_path)
+    assert (tmp_path / "AGENTS.md").exists()
+    for skill in SKILLS:
+        dest = tmp_path / ".agents" / "skills" / SKILLS[skill]["dir"] / "SKILL.md"
+        if skill in DEPRECATED:
+            assert not dest.exists(), f"{skill} is deprecated and must not auto-install"
+        else:
+            assert dest.exists()
+    for needle in (
+        "Agent Canvas",
+        "uv",
+        "tool",
+        "run",
+        "--python",
+        "3.12",
+        "8797",
+        "NEW conversation",
+    ):
+        assert needle in result
+    assert "tokens" in result
+
+
+def test_install_openhands_include_drawing(tmp_path):
+    install_openhands(cwd=tmp_path, include_drawing=True)
+    assert (tmp_path / ".agents" / "skills" / "b123d-drawing" / "SKILL.md").exists()
+    assert "deprecated" in install_openhands(cwd=tmp_path, force=True, include_drawing=True)
+
+
+def test_install_openhands_is_repeatable(tmp_path):
+    install_openhands(cwd=tmp_path)
+    second = install_openhands(cwd=tmp_path)
+    assert "Already installed" in second
+    assert "Already installed" in install_openhands(cwd=tmp_path)
+
+
+def test_install_openhands_creates_a_missing_workspace(tmp_path):
+    """The CLI is told to provision `<PATH>` before Agent Canvas has it, so a
+    non-existent workspace must be created rather than raising FileNotFoundError."""
+    base = tmp_path / "not" / "yet" / "created"
+    assert not base.exists()
+    result = install_openhands(cwd=base)
+    assert "Installed" in result
+    assert (base / "AGENTS.md").exists()
+    assert (base / ".agents" / "skills" / "b123d-modeling" / "SKILL.md").exists()
 
 
 # ---------------------------------------------------------------------------

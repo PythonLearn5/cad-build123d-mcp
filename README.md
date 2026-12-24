@@ -323,6 +323,20 @@ CLI, Antigravity, OpenCode, Cursor, GitHub Copilot, and Cline), pass
 Use `skill="modeling"` for 3D parts, `skill="edit"` for modifying existing models,
 and `skill="repair"` when a solid fails validation.
 
+For OpenHands / Agent Canvas, pass `target="openhands"`. It writes the same
+`.agents/skills/` layout but additionally injects a `triggers:` keyword list, so
+the skill body is appended to the user message on a keyword hit instead of waiting
+for the model to notice the skill. Provision a whole workspace from the CLI:
+
+```bash
+uv run build123d-mcp install-skill --target openhands --all --workspace <PATH>
+```
+
+That writes every non-deprecated skill *and* the always-on `AGENTS.md` that OpenHands
+folds into `<MEMORY>`. On its own `--agents-md` adds just that file to a single-skill
+install. Either way a workspace-owned `AGENTS.md` is never replaced without `--force`.
+See [docs/framework/openhands-prompt-injection.md](docs/framework/openhands-prompt-injection.md).
+
 You can also paste [default_prompt.md](default_prompt.md) into your AI app as a
 system prompt.
 

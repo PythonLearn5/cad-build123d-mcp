@@ -1510,11 +1510,19 @@ def install_skill(target: str = "claude", force: bool = False, skill: str = "mod
       - modeling  → build 3D parts/assemblies (incl. from technical drawings)
       - edit      → modify existing build123d code and verify geometry deltas
       - repair    → repair a solid that fails the validity gate
-    target: one of "claude" (default), "dot-agents"
+    target: one of "claude" (default), "dot-agents", "openhands"
       - claude     → .claude/skills/<skill-dir>/SKILL.md  (Claude Code)
       - dot-agents → .agents/skills/<skill-dir>/SKILL.md
                      (Codex CLI, Antigravity, OpenCode, Cursor, GitHub Copilot, Cline)
+      - openhands  → .agents/skills/<skill-dir>/SKILL.md plus an OpenHands-only
+                     `triggers:` keyword list, so the body is injected on a keyword
+                     match instead of relying on the model choosing the skill
     force: overwrite existing installation (default False)
+
+    Workspace-level provisioning is not exposed here on purpose: the always-on
+    AGENTS.md and the all-skills bundle are `build123d-mcp install-skill
+    --target openhands --all --agents-md` on the command line, because a
+    workspace-root AGENTS.md belongs to the user and an agent must not replace it.
     """
     from build123d_mcp.tools.install_skill import install_skill as _install
 

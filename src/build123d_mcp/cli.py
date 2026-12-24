@@ -9,8 +9,16 @@ and starts the MCP server defined in ``server.py``. Kept separate so
 def _cmd_install_skill(argv: list) -> None:
     import argparse
     import sys
+    from pathlib import Path
 
-    from build123d_mcp.tools.install_skill import SKILLS, TARGETS
+    from build123d_mcp.tools.install_skill import (
+        DEPRECATED,
+        SKILLS,
+        TARGETS,
+        _dest_exists,
+        install_agents_md,
+        install_openhands,
+    )
     from build123d_mcp.tools.install_skill import install_skill as _install
 
     p = argparse.ArgumentParser(
@@ -21,7 +29,9 @@ def _cmd_install_skill(argv: list) -> None:
         "--target",
         choices=TARGETS,
         default="claude",
-        help="Agent target to install for (default: claude)",
+        help="Agent target to install for (default: claude). 'openhands' additionally "
+        "injects OpenHands' `triggers:` keyword list, so the skill body is injected on a "
+        "keyword match instead of relying on the model choosing it.",
     )
     p.add_argument(
         "--skill",
@@ -30,17 +40,57 @@ def _cmd_install_skill(argv: list) -> None:
         help=f"Workflow to install: {'/'.join(SKILLS)} (default: modeling)",
     )
     p.add_argument("--force", action="store_true", help="Overwrite existing installation")
+    p.add_argument(
+        "--workspace",
+        metavar="DIR",
+        default=None,
+        help="Project directory to install into (default: current directory). OpenHands "
+        "resolves .agents/skills/ and AGENTS.md against the conversation's workspace, "
+        "not the process CWD — point this at the folder Agent Canvas opens.",
+    )
+    p.add_argument(
+        "--all",
+        action="store_true",
+        help=f"Install every skill except the deprecated {'/'.join(DEPRECATED)} "
+        "(combine with --include-drawing to add it back)",
+    )
+    p.add_argument(
+        "--agents-md",
+        action="store_true",
+        help="Also write the always-on AGENTS.md. A file this tool does not own is never "
+        "replaced without --force, so an existing project AGENTS.md is left intact.",
+    )
+    p.add_argument(
+        "--include-drawing",
+        action="store_true",
+        help="With --all, also install the deprecated drawing skill (#465)",
+    )
     args = p.parse_args(argv)
+    cwd = Path(args.workspace).resolve() if args.workspace else None
 
-    from build123d_mcp.tools.install_skill import _dest_exists
+    # One-shot workspace provisioning: AGENTS.md + every triggered skill.
+    if args.target == "openhands" and args.all:
+        print(install_openhands(cwd=cwd, force=args.force, include_drawing=args.include_drawing))
+        return
 
-    if not args.force and _dest_exists(args.target, skill=args.skill):
-        print(
-            f"Skill already installed for '{args.target}' — use --force to overwrite.",
-            file=sys.stderr,
-        )
-        sys.exit(1)
-    print(_install(target=args.target, force=args.force, skill=args.skill))
+    skills = [k for k in SKILLS if k not in DEPRECATED] if args.all else [args.skill]
+    if args.all and args.include_drawing:
+        skills.append("drawing")
+
+    if not args.force:
+        installed = [s for s in skills if _dest_exists(args.target, cwd=cwd, skill=s)]
+        if installed and not args.agents_md:
+            print(
+                f"Skill already installed for '{args.target}' ({', '.join(installed)}) "
+                "— use --force to overwrite.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+
+    for skill in skills:
+        print(_install(target=args.target, force=args.force, cwd=cwd, skill=skill))
+    if args.agents_md:
+        print(install_agents_md(cwd=cwd, force=args.force))
 
 
 def main():
@@ -62,7 +112,10 @@ def main():
     _skill_epilog = f"""\
 Subcommands:
   install-skill     Copy a b123d workflow skill ({_skill_list}) into .claude/skills/ or .agents/skills/
-                    Usage: build123d-mcp install-skill [--target claude|dot-agents] [--skill {_skill_list}] [--force]
+                    Usage: build123d-mcp install-skill [--target claude|dot-agents|openhands]
+                           [--skill {_skill_list}] [--all] [--agents-md] [--workspace DIR] [--force]
+                    Whole OpenHands workspace (AGENTS.md + every skill with `triggers:`):
+                           build123d-mcp install-skill --target openhands --all --workspace D:\\cad
 """
     parser = argparse.ArgumentParser(
         prog="build123d-mcp",

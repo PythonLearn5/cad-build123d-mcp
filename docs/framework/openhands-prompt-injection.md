@@ -26,7 +26,8 @@
 
 一句话：**在 OpenHands 上，提示词必须落在文件系统的 `AGENTS.md` + `.agents/skills/` 里**，
 不能指望 MCP 协议自带的三个提示面。本仓库已经把这三面（`_INSTRUCTIONS`、11 个 resource、1 个 prompt）
-建好了，但对 OpenHands 客户端等于不存在，因此提供了 `examples/openhands/` 一套转换与验收脚本。
+建好了，但对 OpenHands 客户端等于不存在，因此由 `install_skill`（`target="openhands"`）
+把它们转换成文件系统形式，`tests/test_install_skill.py` 负责验收。
 
 ---
 
@@ -121,7 +122,7 @@ Cloud / Enterprise 从 1.62.0+ 才支持 `system_prompt`。这两点决定了「
 | `instructions` 的工作流要求 | `AGENTS.md` 的 `## Working loop` |
 | `build123d://quickref` / `selectors` / `bd_warehouse` / `session` | `AGENTS.md` 的 `## Server resources` 表（列 URI，让模型用其它手段或按名字提问） |
 | `start-cad-session` prompt 的 10 步开场 | `b123d-modeling` skill 正文 + `triggers:` 自动注入 |
-| `build123d://skill/{modeling,edit,repair,drawing}` | 直接由 `install.py` 从包内 `src/build123d_mcp/skills/` 复制成 `.agents/skills/` |
+| `build123d://skill/{modeling,edit,repair,drawing}` | 由 `install_skill` 从包内 `src/build123d_mcp/skills/` 复制成 `.agents/skills/` 并注入 `triggers:` |
 
 注意补偿是**单向**的：`capabilities.md` 列出的资源数量不会因此变化（服务器照旧对外声明 11 个资源），
 变的只是 OpenHands 这一个客户端看不看得见。换到 Claude Code / Cursor 这类支持 resources 的宿主，
@@ -133,19 +134,24 @@ Cloud / Enterprise 从 1.62.0+ 才支持 `system_prompt`。这两点决定了「
 
 | 文件 | 角色 | 状态 |
 | --- | --- | --- |
-| [examples/openhands/AGENTS.md](../../examples/openhands/AGENTS.md) | always-on 硬规则（9 条）+ 工作回路 + skill 路由表 + 资源表 + 汇报要求 | ~869 tokens |
-| [examples/openhands/install.py](../../examples/openhands/install.py) | 把包内 skills 转成 `.agents/skills/` 并注入 `triggers:`，同时复制 `AGENTS.md` | 安装器 |
-| [examples/openhands/verify.py](../../examples/openhands/verify.py) | 结构校验 + 可选真调 SDK loader | 验收闸门 |
-| [src/build123d_mcp/skills/](../../src/build123d_mcp/skills) | 技能正文的**单一真源**（modeling / edit / repair / drawing） | 勿手改产物 |
-| [src/build123d_mcp/tools/install_skill.py](../../src/build123d_mcp/tools/install_skill.py) | 运行时 MCP 工具版安装器，`TARGETS=("claude","dot-agents")`，`dot-agents` 同样写 `.agents/skills/` | 与 install.py 并存 |
+| [src/build123d_mcp/skills/AGENTS.md](../../src/build123d_mcp/skills/AGENTS.md) | always-on 硬规则（9 条）+ 工作回路 + skill 路由表 + 资源表 + 汇报要求 | ~898 tokens，包内数据资产；**源在 skills/ 下，但装到工作区根** |
+| [tests/test_install_skill.py](../../tests/test_install_skill.py) | frontmatter / `name==目录名` / triggers / AGENTS.md 所有权与 token 预算的结构校验 | 验收闸门（`uv run pytest tests/test_install_skill.py -q`） |
+| [src/build123d_mcp/skills/](../../src/build123d_mcp/skills) | 提示词资产的**单一真源**：`b123d-{modeling,edit,repair,drawing}/SKILL.md` + `AGENTS.md` | 勿手改产物 |
+| [src/build123d_mcp/tools/install_skill.py](../../src/build123d_mcp/tools/install_skill.py) | **唯一安装器**：MCP 工具 `install_skill` + CLI `install-skill`，`TARGETS=("claude","dot-agents","openhands")` | 三者共用 |
 | `default_prompt.md`（仓库根） | 原始完整提示词，~3.2k tokens | 已被 `AGENTS.md` 压缩取代，保留作参考 |
 | `PROMPT.md`（仓库根） | 历史文档 | 已标注不再维护 |
 
-`install.py` 与 `install_skill.py` 的差别只有一处，但正是 OpenHands 需要的那一处：
-**`install.py` 会写入 `triggers:` 前置元数据**，让技能不依赖模型自觉，而是在用户提到「建模 / 装配 / 齿轮 / repair …」时
-直接把正文注入 user message；`install_skill.py` 只做落盘，并保留 Claude Code 专用的 `[SEND:]` / `[ASK:]` 标记语义
-（`install.py` 会把它们改写成自然语言，因为 OpenHands 不认这两个标记）。
-`drawing` 技能上游已废弃（issue #465，出图改用 draftwright），默认不装，需 `--include-drawing`。
+`openhands` 相对 `dot-agents` 的差别只有一处，但正是 OpenHands 需要的那一处：
+**写入 `triggers:` 前置元数据**（关键词表在 `OPENHANDS_TRIGGERS` 里集中配置），让技能不依赖模型自觉，
+而是在用户提到「建模 / 装配 / 齿轮 / repair …」时直接把正文注入 user message。
+三个 target 都会把 Claude Code 专用的 `[SEND:]` / `[ASK:]` 标记改写成自然语言——`claude` 逐字照搬包内正文，
+`dot-agents` / `openhands` 走 `_strip_claude_markers`，因为别的宿主不认这两个标记。
+`drawing` 技能上游已废弃（issue #465，出图改用 draftwright），`install_openhands()` 默认不装，需 `include_drawing=True`。
+
+工作区级装配函数（`install_agents_md()` / `install_openhands()`）**故意不注册为 MCP 工具**：
+工作区根 `AGENTS.md` 归用户所有，让模型自己在会话里覆盖它是最容易抹掉项目自有说明的操作。
+它们只由 CLI 驱动，并且遇到非本工具拥有的 `AGENTS.md` 时拒绝写入（首行 `managed-by:` 标记即所有权凭证），
+除非显式 `--force`。
 
 ---
 
@@ -162,8 +168,9 @@ Cloud / Enterprise 从 1.62.0+ 才支持 `system_prompt`。这两点决定了「
 
 ```powershell
 cd d:\GITHUB_3d\cad-build123d-mcp
-python examples\openhands\install.py --target <WORKSPACE>
-# 已有同名文件需要覆盖时加 --force；需要出图技能加 --include-drawing
+uv run build123d-mcp install-skill --target openhands --all --workspace <WORKSPACE>
+# 该命令已含 AGENTS.md + 全部非废弃技能；已有同名文件需要覆盖时加 --force
+# 需要出图技能加 --include-drawing；只装单个技能改用 --skill modeling
 ```
 
 产物结构：
@@ -177,21 +184,33 @@ python examples\openhands\install.py --target <WORKSPACE>
     └── b123d-repair/SKILL.md
 ```
 
-脚本会逐个打印词数与估算 token，并对超过 3000 词的技能提示「consider splitting into references/」。
-当前 `modeling`（4268 词）与 `repair`（4243 词）超标，属于已知待优化项——它们只在触发时付费，
-不影响 always-on 成本，但一次触发即 ~7.3k tokens。
+安装输出里只有 `AGENTS.md` 会报告词数与估算 token（超过 3000 词时附带「consider splitting
+into references/」告警）；技能行只标注注入了多少条 `triggers:`，因为它们的成本只在触发时发生。
+技能本身的体量可以单独量：`modeling`（4251 词 ≈ 7.3k tokens）与 `repair`（4230 词 ≈ 7.3k）
+超标，属于已知待优化项——不影响 always-on 成本，但一次触发即 ~7.3k tokens。
 
 ### 5.2 静态验收（不需要 OpenHands）
 
 ```powershell
-python examples\openhands\verify.py --target <WORKSPACE> --prompt "给这个减速器齿轮建模，然后检查它能不能装配到位"
+uv run pytest tests/test_install_skill.py -q
 ```
 
-校验项：`AGENTS.md` 存在且低于 `ALWAYS_ON_TOKEN_LIMIT = 2000`；每个 `SKILL.md` 有合法 frontmatter、
-`name == 目录名`、有 `description`、有 `triggers`；并报告样例 prompt 命中哪些 trigger
-（上述样例命中 `['建模','装配','齿轮']` → 触发 `b123d-modeling`）。
-**若环境里能 import 到 `openhands.sdk.skills`，脚本会真调 `load_skills_from_dir()`**，
-让「OpenHands 看到的」与「这里验证的」是同一份。有问题时 exit 1。
+校验项全部落在测试里：每个 `SKILL.md` 有合法 frontmatter、`name == 目录名`、有 `description`、
+有 `triggers`；`triggers` 覆盖四个技能且避开已知的子串误触发词；`AGENTS.md` 存在于包内、
+只提及未废弃的技能、低于 `ALWAYS_ON_TOKEN_LIMIT = 2000`，并且遇到非本工具拥有的同名文件时拒绝覆盖。
+不通过即 exit 1。
+
+安装命令自身也会报告成本：`AGENTS.md` 的词数/估算 token、每个技能注入的 trigger 条数，
+以及 always-on 汇总行（超过 `ALWAYS_ON_TOKEN_LIMIT` 时追加 `OVER BUDGET`）。
+
+想确认某句 prompt 实际会命中哪些 trigger，OpenHands 的规则是**大小写不敏感的子串匹配**，一行即可复核：
+
+```powershell
+uv run python -c "from build123d_mcp.tools.install_skill import OPENHANDS_TRIGGERS as T; p='给这个减速器齿轮建模，然后检查它能不能装配到位'.lower(); print({k:[t for t in v if t.lower() in p] for k,v in T.items() if any(t.lower() in p for t in v)})"
+```
+
+上述样例命中 `modeling: ['建模','装配','齿轮']` → 触发 `b123d-modeling`。
+要用 OpenHands 真正的 loader 复核，见[附录 A](#附录-a如何自己复核)。
 
 ### 5.3 配置 MCP server
 
@@ -275,7 +294,8 @@ HTTP 模式下可用的真实参数（摘自 [cli.py](file:///d:/GITHUB_3d/cad-b
    参数块置顶 / `measure()` 数值确认；
 5. 需要硬核证据时，读该会话第一条 `SystemPromptEvent`：`AGENTS.md` 应出现在 `<MEMORY>` 段，
    技能名与 description 应出现在 skills 段（正文不在，这是渐进披露的正常表现）；
-6. 若技能没生效，回到 5.2 用同一句 prompt 跑 `verify.py`——它模拟的就是 trigger 匹配，
+6. 若技能没生效，回到 5.2 先跑 `uv run pytest tests/test_install_skill.py -q`，再用那里的一行
+   脚本按同一句 prompt 复核 trigger——OpenHands 模拟的就是子串匹配，
    静态不通过则 OpenHands 侧一定不通过；静态通过而运行时不通过，优先查 `name` 是否等于目录名、
    profile 是否指向了含 `.agents/skills/` 的那个目录。
 
@@ -305,12 +325,12 @@ HTTP 模式下可用的真实参数（摘自 [cli.py](file:///d:/GITHUB_3d/cad-b
 
 | 项 | 量级 | 付费频率 |
 | --- | ---: | --- |
-| `AGENTS.md`（通道 1） | ~869 tokens | 每轮 |
+| `AGENTS.md`（通道 1） | ~898 tokens（534 词） | 每轮 |
 | profile 追加指令（通道 6 风格） | 建议 < 200 tokens | 每轮 |
 | skill 目录（name+description 列表） | 每个几十 tokens | 每轮 |
-| `b123d-modeling` 正文 | ~7.3k tokens（4268 词） | **仅触发时** |
-| `b123d-edit` 正文 | ~4.2k tokens（2351 词） | 仅触发时 |
-| `b123d-repair` 正文 | ~7.3k tokens（4243 词） | 仅触发时 |
+| `b123d-modeling` 正文 | ~7.3k tokens（4251 词） | **仅触发时** |
+| `b123d-edit` 正文 | ~4.1k tokens（2335 词） | 仅触发时 |
+| `b123d-repair` 正文 | ~7.3k tokens（4230 词） | 仅触发时 |
 | 47 个工具的 schema | 由 MCP 侧决定，挂 profile 时按 server 计 | 每轮 |
 
 控制手段按性价比排序：① 用 `mcp_server_refs` 只挂必要 server；
@@ -327,7 +347,7 @@ HTTP 模式下可用的真实参数（摘自 [cli.py](file:///d:/GITHUB_3d/cad-b
    与建模规则混在一起，模型会分不清「改这个仓库的代码」和「用这个仓库建模型」。
 2. **改了配置却仍在旧会话里试。** MCP servers 与 skill 目录都在**会话开始时**读取，运行中的会话不重读。
 3. **同时写 `paths:` 和 `triggers:`。** `paths:` 会把技能从 `<available_skills>` 里挤出去并禁止模型主动调用。
-4. **`name:` 与目录名不一致。** loader 告警甚至拒绝；`install.py` 会强制改写为目录名，手改时注意别改回来。
+4. **`name:` 与目录名不一致。** loader 告警甚至拒绝；`target="openhands"` 会强制改写为目录名，手改时注意别改回来。
 5. **用 `Custom persona` 图省事。** 丢掉内置 `<SECURITY>` / `<SECURITY_RISK_ASSESSMENT>` 之后，
    模型对破坏性工具（本 server 有 `reset`、`destroy_session` 两个 `_DESTRUCTIVE`）就少了那道内置确认。
 6. **在 ACP agent 下配 `system_prompt`。** 服务端忽略并告警，表现是「配了没反应」。
@@ -342,7 +362,8 @@ HTTP 模式下可用的真实参数（摘自 [cli.py](file:///d:/GITHUB_3d/cad-b
 | 文档 | 内容 |
 | --- | --- |
 | [capabilities.md](capabilities.md) | 服务器能力清单（工具/资源/提示词/开关计数） |
-| [../../examples/openhands/AGENTS.md](../../examples/openhands/AGENTS.md) | always-on 硬规则正文 |
+| [../../src/build123d_mcp/skills/AGENTS.md](../../src/build123d_mcp/skills/AGENTS.md) | always-on 硬规则正文（包内数据资产） |
+| [../../src/build123d_mcp/tools/install_skill.py](../../src/build123d_mcp/tools/install_skill.py) | 唯一安装器：`OPENHANDS_TRIGGERS` / `install_agents_md()` / `install_openhands()` |
 | [../../README_install.md](../../README_install.md) | 环境配置与脚本启停 |
 | [../adr/0003-http-cad-session-handles.md](../adr/0003-http-cad-session-handles.md) | HTTP 会话句柄模型 |
 | [../live-viewer.md](../live-viewer.md) | `--viewer-socket` 实时查看（POSIX only） |
@@ -360,8 +381,8 @@ issue：`software-agent-sdk` #6191（resources/prompts 未支持）、#5458（in
 
 ```powershell
 cd d:\GITHUB_3d\cad-build123d-mcp
-python examples\openhands\install.py --target "$env:TEMP\b123d-oh-check"
-python examples\openhands\verify.py --target "$env:TEMP\b123d-oh-check"
+uv run pytest tests/test_install_skill.py -q
+uv run build123d-mcp install-skill --target openhands --all --workspace "$env:TEMP\b123d-oh-check"
 Get-ChildItem -Recurse "$env:TEMP\b123d-oh-check" | Select-Object FullName
 ```
 
@@ -369,7 +390,7 @@ Get-ChildItem -Recurse "$env:TEMP\b123d-oh-check" | Select-Object FullName
 
 ```powershell
 $t = Join-Path $env:TEMP ("b123d-oh-" + (Get-Date -Format yyyyMMddHHmmss))
-python examples\openhands\install.py --target $t
+uv run build123d-mcp install-skill --target openhands --all --workspace $t
 Select-String -Path "$t\.agents\skills\*\SKILL.md" -Pattern '^(name|triggers):'
 ```
 
@@ -393,5 +414,6 @@ for s in load_skills_from_dir("<WORKSPACE>/.agents/skills"):
     print(s.name, "|", s.description[:60], "|", getattr(s, "triggers", None))
 ```
 
-`verify.py` 在能 import 到该模块时会自动执行等价检查——所以「verify 通过而 Canvas 不生效」
-基本只剩「profile 指向的目录不对」或「没开新会话」两种可能。
+这段是「安装器视角」之外的最终裁决：包内测试（`uv run pytest tests/test_install_skill.py -q`）
+只保证写出的文件格式正确，SDK 加载结果才能证明 Canvas 真的认了这些 trigger。若测试通过而
+Canvas 不生效，基本只剩「profile 指向的目录不对」或「没开新会话」两种可能。

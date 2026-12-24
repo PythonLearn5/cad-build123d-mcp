@@ -1,3 +1,5 @@
+<!-- managed-by: build123d-mcp install_skill.install_agents_md — delete this line to take ownership of the file -->
+
 # Repository Instructions — CAD modeling via build123d-mcp
 
 This workspace produces 3D CAD geometry and engineering drawings through the

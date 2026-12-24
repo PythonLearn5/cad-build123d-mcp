@@ -182,8 +182,18 @@
 | `b123d-repair` | `build123d://skill/repair` | 569 行 | `validate()`/`export()` 报 FAIL 时的诊断与修复流程：写显式的 build123d/OCP 修复代码、配合快照、以导出门为验收，目标水密 + 流形 + BRepCheck 有效 |
 | `b123d-drawing` | `build123d://skill/drawing` | 694 行 | 从 build123d 几何出多视图 2D 工程图。**已随 #465 废弃**：`install_skill(skill="drawing")` 仍可装，但图纸生成已迁往 draftwright（draftwright 自己发布技能） |
 
-`install_skill` 入参：`skill`（`modeling`/`edit`/`repair`/`drawing`，默认 `modeling`）、`target`、`force`。
+`install_skill` 入参：`skill`（`modeling`/`edit`/`repair`/`drawing`，默认 `modeling`）、
+`target`（`claude`/`dot-agents`/`openhands`，默认 `claude`）、`force`。
 它是 MUTATING——会在项目里写文件。
+
+`target="openhands"` 与 `dot-agents` 落盘位置相同（`.agents/skills/`），额外注入 OpenHands 私有的
+`triggers:` 关键词表（`OPENHANDS_TRIGGERS`，命中后把技能正文追加进**用户消息**）。
+工作区级装配（`AGENTS.md` + 全部技能）只走 CLI，不注册为 MCP 工具——工作区根 `AGENTS.md`
+归用户所有，静默覆盖是最容易抹掉项目自有说明的操作：
+
+```bash
+uv run build123d-mcp install-skill --target openhands --all --workspace <PATH>
+```
 
 ---
 
