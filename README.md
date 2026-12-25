@@ -332,10 +332,10 @@ for the model to notice the skill. Provision a whole workspace from the CLI:
 uv run build123d-mcp install-skill --target openhands --all --workspace <PATH>
 ```
 
-That writes every non-deprecated skill *and* the always-on `AGENTS.md` that OpenHands
-folds into `<MEMORY>`. On its own `--agents-md` adds just that file to a single-skill
-install. Either way a workspace-owned `AGENTS.md` is never replaced without `--force`.
-See [docs/framework/openhands-prompt-injection.md](docs/framework/openhands-prompt-injection.md).
+That writes every non-deprecated skill into `.agents/skills/`. Nothing lands in the
+workspace root: the package ships no always-on `AGENTS.md` template, so a project's own
+instructions file stays entirely yours to write. See
+[docs/framework/openhands-prompt-injection.md](docs/framework/openhands-prompt-injection.md).
 
 You can also paste [default_prompt.md](default_prompt.md) into your AI app as a
 system prompt.

@@ -1519,10 +1519,10 @@ def install_skill(target: str = "claude", force: bool = False, skill: str = "mod
                      match instead of relying on the model choosing the skill
     force: overwrite existing installation (default False)
 
-    Workspace-level provisioning is not exposed here on purpose: the always-on
-    AGENTS.md and the all-skills bundle are `build123d-mcp install-skill
-    --target openhands --all --agents-md` on the command line, because a
-    workspace-root AGENTS.md belongs to the user and an agent must not replace it.
+    Workspace-level provisioning is not exposed here on purpose: the all-skills
+    bundle is `build123d-mcp install-skill --target openhands --all` on the
+    command line, because it writes many files into the user's workspace and an
+    agent should not do that unsolicited.
     """
     from build123d_mcp.tools.install_skill import install_skill as _install
 

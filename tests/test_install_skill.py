@@ -7,21 +7,15 @@ from pathlib import Path
 import pytest
 
 from build123d_mcp.tools.install_skill import (
-    _AGENTS_MD_RELPATH,
-    _PACKAGE_ASSETS,
-    AGENTS_MD_MARKER,
-    ALWAYS_ON_TOKEN_LIMIT,
     DEPRECATED,
     OPENHANDS_TRIGGERS,
     SKILLS,
     TARGETS,
     _dest_exists,
     _inject_triggers,
-    _load_agents_md,
     _load_raw,
     _strip_claude_markers,
     _strip_frontmatter,
-    install_agents_md,
     install_openhands,
     install_skill,
 )
@@ -404,69 +398,41 @@ def test_install_openhands_carries_deprecation_note(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# workspace-level provisioning: AGENTS.md + install_openhands()
+# workspace-level provisioning: install_openhands()
 # ---------------------------------------------------------------------------
 
 
-def test_agents_md_ships_inside_the_package():
-    """AGENTS.md is package data, not a file in the repo tree — a wheel install
-    has no `examples/` directory, so anything that lived only there was lost.
-    It sits beside the skills it routes to, under build123d_mcp/skills/."""
-    content = _load_agents_md()
-    assert AGENTS_MD_MARKER in content
-    assert "build123d://quickref" in content
-    assert len(content) > 1000
-    assert _AGENTS_MD_RELPATH == f"{_PACKAGE_ASSETS}/AGENTS.md"
-    assert Path(_AGENTS_MD_RELPATH).parent.name == _PACKAGE_ASSETS
+def test_no_agents_md_template_ships_with_the_package():
+    """The always-on AGENTS.md asset was retired. The installer ships skill bodies
+    only, so there is nothing to write into a workspace root — a project's own
+    instructions file can no longer be created or clobbered by an install."""
+    from importlib.resources import files
+
+    names = {p.name for p in files("build123d_mcp").joinpath("skills").iterdir()}
+    assert "AGENTS.md" not in names
+    for skill in SKILLS.values():
+        assert skill["dir"] in names
 
 
-def test_agents_md_fits_the_always_on_token_budget():
-    """OpenHands folds the workspace-root AGENTS.md into <MEMORY> verbatim, so
-    every byte of it is charged on every turn of every conversation. The skills
-    only pay on trigger; this file never stops paying. ~len//4 tokens underestimates
-    CJK, hence the margin.
-    """
-    assert len(_load_agents_md()) // 4 <= ALWAYS_ON_TOKEN_LIMIT
+def test_install_skill_exposes_no_agents_md_api():
+    import build123d_mcp.tools.install_skill as installer
+
+    for gone in ("install_agents_md", "_load_agents_md", "AGENTS_MD_NAME", "AGENTS_MD_MARKER"):
+        assert not hasattr(installer, gone), f"{gone} should be gone with the AGENTS.md asset"
 
 
-def test_agents_md_names_only_live_skills():
-    content = _load_agents_md()
-    for skill in SKILLS:
-        if skill in DEPRECATED:
-            continue
-        assert SKILLS[skill]["dir"] in content
-    assert "b123d-drawing" not in content
-
-
-def test_install_agents_md_writes_and_recognises_its_own_file(tmp_path):
-    result = install_agents_md(cwd=tmp_path)
-    dest = tmp_path / "AGENTS.md"
-    assert dest.exists()
-    assert AGENTS_MD_MARKER in _read(dest)
-    assert "Installed" in result
-    assert "Already installed" in install_agents_md(cwd=tmp_path)
-    assert "Installed" in install_agents_md(cwd=tmp_path, force=True)
-
-
-def test_install_agents_md_refuses_to_clobber_foreign_file(tmp_path):
-    dest = tmp_path / "AGENTS.md"
-    dest.write_text("# The workspace's own instructions\n", encoding="utf-8")
-    result = install_agents_md(cwd=tmp_path)
-    assert "Refused" in result
-    assert "force=True" in result
-    assert _read(dest) == "# The workspace's own instructions\n"
-
-
-def test_install_agents_md_force_replaces_foreign_file(tmp_path):
-    dest = tmp_path / "AGENTS.md"
-    dest.write_text("# mine\n", encoding="utf-8")
-    install_agents_md(cwd=tmp_path, force=True)
-    assert AGENTS_MD_MARKER in _read(dest)
+def test_install_openhands_leaves_the_workspace_root_alone(tmp_path):
+    """Only .agents/skills/ is written; a workspace-root AGENTS.md is the project's."""
+    own = "# The workspace's own instructions\n"
+    (tmp_path / "AGENTS.md").write_text(own, encoding="utf-8")
+    install_openhands(cwd=tmp_path)
+    assert _read(tmp_path / "AGENTS.md") == own
+    assert sorted(p.name for p in tmp_path.iterdir()) == [".agents", "AGENTS.md"]
 
 
 def test_install_openhands_provisions_whole_workspace(tmp_path):
     result = install_openhands(cwd=tmp_path)
-    assert (tmp_path / "AGENTS.md").exists()
+    assert not (tmp_path / "AGENTS.md").exists()
     for skill in SKILLS:
         dest = tmp_path / ".agents" / "skills" / SKILLS[skill]["dir"] / "SKILL.md"
         if skill in DEPRECATED:
@@ -502,12 +468,13 @@ def test_install_openhands_is_repeatable(tmp_path):
 
 def test_install_openhands_creates_a_missing_workspace(tmp_path):
     """The CLI is told to provision `<PATH>` before Agent Canvas has it, so a
-    non-existent workspace must be created rather than raising FileNotFoundError."""
+    non-existent workspace must be created rather than raising FileNotFoundError.
+    Only `.agents/skills/` is written; the root stays the project's own."""
     base = tmp_path / "not" / "yet" / "created"
     assert not base.exists()
     result = install_openhands(cwd=base)
     assert "Installed" in result
-    assert (base / "AGENTS.md").exists()
+    assert list(base.iterdir()) == [base / ".agents"]
     assert (base / ".agents" / "skills" / "b123d-modeling" / "SKILL.md").exists()
 
 

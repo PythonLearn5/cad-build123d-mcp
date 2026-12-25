@@ -14,17 +14,14 @@ Three Agent Skills spec-compliant targets:
                (OpenHands / Agent Canvas — the body is injected on a keyword hit
                instead of waiting for the model to choose the skill)
 
-Two workspace-level helpers back the CLI rather than the MCP tool surface:
-  install_agents_md()  → AGENTS.md, the always-on context OpenHands folds into <MEMORY>
-  install_openhands()  → AGENTS.md + every non-deprecated skill, in one call
-They are deliberately not registered as MCP tools: a workspace-root AGENTS.md is
-user-owned content, and replacing it silently is the easiest way to erase the
-project's own instructions.
+One workspace-level helper backs the CLI rather than the MCP tool surface:
+  install_openhands()  → every non-deprecated skill, in one call
+It is deliberately not registered as an MCP tool: workspace-wide provisioning
+writes many files at once, and an agent should not do that unsolicited.
 
 Package layout — every artifact this module writes ships as package data under
 ``build123d_mcp/skills/``, so a wheel install needs no repo checkout:
   skills/b123d-<name>/SKILL.md   the four workflow skills, verbatim source
-  skills/AGENTS.md               the always-on workspace context template
 """
 
 from __future__ import annotations
@@ -137,21 +134,10 @@ OPENHANDS_TRIGGERS: dict[str, tuple[str, ...]] = {
     ),
 }
 
-AGENTS_MD_NAME = "AGENTS.md"
-
-# Written as the first line of the shipped AGENTS.md. It is what lets a
-# re-install recognise its own file and refuse to clobber somebody else's.
-AGENTS_MD_MARKER = "managed-by: build123d-mcp"
-
-# OpenHands folds AGENTS.md into <MEMORY> on every turn of every conversation, so
-# its size is a recurring cost, unlike a skill body which is paid only on trigger.
-ALWAYS_ON_TOKEN_LIMIT = 2000
-
-# Both asset kinds live under one package directory: skills/<dir>/SKILL.md and
-# skills/AGENTS.md. The destination is unrelated — AGENTS.md is still written to
-# the *workspace root*, only its source template is a sibling of the skills.
+# Skill bodies are injected only on trigger, so their cost is paid per hit. There
+# is no always-injected file in this package: workspace-root instructions belong
+# to the project, and build123d-mcp never writes one.
 _PACKAGE_ASSETS = "skills"
-_AGENTS_MD_RELPATH = f"{_PACKAGE_ASSETS}/{AGENTS_MD_NAME}"
 
 _OPENHANDS_NEXT_STEPS = """\
 Next, in Agent Canvas open Customize > MCP Servers > Add custom server:
@@ -160,7 +146,7 @@ Next, in Agent Canvas open Customize > MCP Servers > Add custom server:
   SHTTP   URL=http://127.0.0.1:8797/mcp  Authentication=None  Timeout>=120
           (needs scripts/start-http-background.ps1 running; keeps one CAD
           session across restarts)
-Then create a NEW conversation: MCP servers, AGENTS.md and the skill catalog are
+Then create a NEW conversation: MCP servers and the skill catalog are
 read when a conversation starts, not applied to a running one."""
 
 
@@ -168,10 +154,6 @@ def _load_raw(skill: str = "modeling") -> str:
     return (files("build123d_mcp") / _PACKAGE_ASSETS / SKILLS[skill]["dir"] / "SKILL.md").read_text(
         encoding="utf-8"
     )
-
-
-def _load_agents_md() -> str:
-    return (files("build123d_mcp") / _AGENTS_MD_RELPATH).read_text(encoding="utf-8")
 
 
 def _strip_frontmatter(text: str) -> str:
@@ -230,12 +212,6 @@ def _render(skill: str, target: str) -> str:
     if target == "openhands":
         return _inject_triggers(text, SKILLS[skill]["dir"], OPENHANDS_TRIGGERS[skill])
     return text
-
-
-def _report_size(text: str) -> str:
-    words = len(re.findall(r"\S+", text))
-    note = " — over 3000 words, consider splitting into references/" if words > 3000 else ""
-    return f"({words} words, ~{len(text) // 4} tokens{note})"
 
 
 def _dest_file(target: str, base: Path, skill: str) -> Path:
@@ -310,50 +286,20 @@ def _install_skill(target: str, force: bool, cwd: Path | None, skill: str) -> st
     return msg
 
 
-def install_agents_md(cwd: Path | None = None, force: bool = False) -> str:
-    """Write the always-on workspace context (AGENTS.md) for OpenHands.
-
-    OpenHands has no always-injected slot a client can address from outside, so
-    the workspace-root AGENTS.md is the only reliable always-on channel — the SDK
-    folds it verbatim into a `<MEMORY>` block. It is read when a conversation
-    *starts*, so an already-open conversation needs a new one.
-
-    A file this function does not own is never replaced without force=True: a
-    target workspace may already carry its own AGENTS.md, and overwriting it is a
-    destructive surprise rather than an install step.
-    """
-    dest = (cwd or Path.cwd()) / AGENTS_MD_NAME
-    content = _load_agents_md()
-
-    if dest.exists() and not force:
-        if AGENTS_MD_MARKER in dest.read_text(encoding="utf-8", errors="replace"):
-            return f"Already installed at {dest} — use force=True to overwrite."
-        return (
-            f"Refused to overwrite {dest} — it is not a build123d-mcp AGENTS.md, and "
-            f"OpenHands reads this file verbatim, so replacing it would delete the "
-            f"workspace's own instructions. Append the CAD rules to it by hand, or "
-            f"pass force=True to replace it. Nothing was written."
-        )
-
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(content, encoding="utf-8")
-    return (
-        f"Installed {AGENTS_MD_NAME} for OpenHands → {dest} "
-        f"{_report_size(content)} (charged on every turn)"
-    )
-
-
 def install_openhands(
     cwd: Path | None = None,
     force: bool = False,
     include_drawing: bool = False,
 ) -> str:
-    """Provision a whole OpenHands workspace: AGENTS.md + triggered skills.
+    """Provision a whole OpenHands workspace: every triggered skill.
 
-    Installs every non-deprecated skill with `triggers:` injected, plus the
-    always-on AGENTS.md. Pass include_drawing=True for the deprecated drawing
-    skill too (#465). Returns one status line per artifact and the MCP-server
-    setup the bundle still needs.
+    Installs every non-deprecated skill with `triggers:` injected. Pass
+    include_drawing=True for the deprecated drawing skill too (#465). Returns one
+    status line per skill and the MCP-server setup the bundle still needs.
+
+    Nothing is written to the workspace root. An always-instructions file there is
+    owned by the project, and this package ships no template for it — append the
+    CAD rules by hand if you want them on every turn.
     """
     base = cwd or Path.cwd()
     chosen = [
@@ -361,7 +307,7 @@ def install_openhands(
         *(["drawing"] if include_drawing else []),
     ]
 
-    lines = [install_agents_md(base, force=force)]
+    lines = []
     total = 0
     for skill in chosen:
         lines.append(_install_skill("openhands", force, base, skill))
@@ -370,12 +316,9 @@ def install_openhands(
             lines.append(f"      note: '{skill}' is deprecated upstream (#465)")
 
     lines.append("")
-    agents_md = _load_agents_md()
-    always_on = len(agents_md) // 4
-    over = "" if always_on <= ALWAYS_ON_TOKEN_LIMIT else f" OVER BUDGET (> {ALWAYS_ON_TOKEN_LIMIT})"
     lines.append(
-        f"always-on cost: {AGENTS_MD_NAME} ~{always_on} tokens every turn{over} "
-        f"| skills ~{total // 4} tokens total (only on trigger)"
+        f"skill cost: ~{total // 4} tokens total, charged only when a trigger matches "
+        "(nothing is injected on every turn)"
     )
     lines.append("")
     lines.append(_OPENHANDS_NEXT_STEPS)

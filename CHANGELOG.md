@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Removed
+
+- **The always-on `AGENTS.md` template is gone, along with the code that installed
+  it.** `src/build123d_mcp/skills/AGENTS.md` was a packaged data asset that
+  `install-skill --target openhands --all` copied to the workspace root, where
+  OpenHands folds it into `<MEMORY>` and pays for it every turn (~900 tokens).
+  A workspace-root instructions file is a project asset, not a CAD server's, so
+  the package no longer ships or writes one. Removed with it:
+  `install_agents_md()`, `_load_agents_md()`, `_report_size()`, the
+  `AGENTS_MD_NAME` / `AGENTS_MD_MARKER` / `ALWAYS_ON_TOKEN_LIMIT` constants, the
+  `managed-by:` ownership guard, and the CLI `--agents-md` flag.
+  `install_openhands()` now writes only `.agents/skills/`; every skill body is
+  charged solely when a `triggers:` keyword matches a user message. If an earlier
+  version left a `managed-by: build123d-mcp` `AGENTS.md` in your workspace, remove
+  it by hand — the installer will neither update nor delete it.
+
 ## v0.3.93
 
 ### Added

@@ -188,8 +188,9 @@
 
 `target="openhands"` 与 `dot-agents` 落盘位置相同（`.agents/skills/`），额外注入 OpenHands 私有的
 `triggers:` 关键词表（`OPENHANDS_TRIGGERS`，命中后把技能正文追加进**用户消息**）。
-工作区级装配（`AGENTS.md` + 全部技能）只走 CLI，不注册为 MCP 工具——工作区根 `AGENTS.md`
-归用户所有，静默覆盖是最容易抹掉项目自有说明的操作：
+工作区级装配（全部技能）只走 CLI，不注册为 MCP 工具——一次会往用户工作区写很多文件，
+不该由模型在会话里自作主张执行。本包不提供任何工作区根说明文件模板：常驻指令归项目所有，
+`install-skill` 只写 `.agents/skills/`。
 
 ```bash
 uv run build123d-mcp install-skill --target openhands --all --workspace <PATH>

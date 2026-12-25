@@ -16,7 +16,6 @@ def _cmd_install_skill(argv: list) -> None:
         SKILLS,
         TARGETS,
         _dest_exists,
-        install_agents_md,
         install_openhands,
     )
     from build123d_mcp.tools.install_skill import install_skill as _install
@@ -45,7 +44,7 @@ def _cmd_install_skill(argv: list) -> None:
         metavar="DIR",
         default=None,
         help="Project directory to install into (default: current directory). OpenHands "
-        "resolves .agents/skills/ and AGENTS.md against the conversation's workspace, "
+        "resolves .agents/skills/ against the conversation's workspace, "
         "not the process CWD — point this at the folder Agent Canvas opens.",
     )
     p.add_argument(
@@ -55,12 +54,6 @@ def _cmd_install_skill(argv: list) -> None:
         "(combine with --include-drawing to add it back)",
     )
     p.add_argument(
-        "--agents-md",
-        action="store_true",
-        help="Also write the always-on AGENTS.md. A file this tool does not own is never "
-        "replaced without --force, so an existing project AGENTS.md is left intact.",
-    )
-    p.add_argument(
         "--include-drawing",
         action="store_true",
         help="With --all, also install the deprecated drawing skill (#465)",
@@ -68,7 +61,7 @@ def _cmd_install_skill(argv: list) -> None:
     args = p.parse_args(argv)
     cwd = Path(args.workspace).resolve() if args.workspace else None
 
-    # One-shot workspace provisioning: AGENTS.md + every triggered skill.
+    # One-shot workspace provisioning: every triggered skill.
     if args.target == "openhands" and args.all:
         print(install_openhands(cwd=cwd, force=args.force, include_drawing=args.include_drawing))
         return
@@ -79,7 +72,7 @@ def _cmd_install_skill(argv: list) -> None:
 
     if not args.force:
         installed = [s for s in skills if _dest_exists(args.target, cwd=cwd, skill=s)]
-        if installed and not args.agents_md:
+        if installed:
             print(
                 f"Skill already installed for '{args.target}' ({', '.join(installed)}) "
                 "— use --force to overwrite.",
@@ -89,8 +82,6 @@ def _cmd_install_skill(argv: list) -> None:
 
     for skill in skills:
         print(_install(target=args.target, force=args.force, cwd=cwd, skill=skill))
-    if args.agents_md:
-        print(install_agents_md(cwd=cwd, force=args.force))
 
 
 def main():
@@ -113,8 +104,8 @@ def main():
 Subcommands:
   install-skill     Copy a b123d workflow skill ({_skill_list}) into .claude/skills/ or .agents/skills/
                     Usage: build123d-mcp install-skill [--target claude|dot-agents|openhands]
-                           [--skill {_skill_list}] [--all] [--agents-md] [--workspace DIR] [--force]
-                    Whole OpenHands workspace (AGENTS.md + every skill with `triggers:`):
+                           [--skill {_skill_list}] [--all] [--workspace DIR] [--force]
+                    Whole OpenHands workspace (every skill with `triggers:`):
                            build123d-mcp install-skill --target openhands --all --workspace D:\\cad
 """
     parser = argparse.ArgumentParser(
